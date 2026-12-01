@@ -45,10 +45,10 @@ export default function Navbar() {
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const navigate = useNavigate();
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
     setProfileDropdownOpen(false);
     setMobileMenuOpen(false);
-    logout();
+    await logout();
     navigate('/login', { replace: true });
   };
 

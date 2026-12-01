@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Dumbbell, BookOpen, Calculator, Apple, ArrowRight } from 'lucide-react';
-import { EXERCISES } from '../data/exercises';
-import { BLOG_POSTS } from '../data/blogPosts';
-import { FOOD_DATABASE } from '../data/foodDatabase';
+import { motion } from 'framer-motion';
+import { Search, X, Dumbbell, BookOpen, Calculator, Apple, ArrowRight, Loader2 } from 'lucide-react';
+import { exerciseAPI, blogAPI, nutritionAPI } from '../services/api';
 
 const CALCULATORS_LIST = [
   { id: 'bmi', name: 'BMI Calculator', desc: 'Body Mass Index & Weight Classification' },
@@ -19,6 +17,11 @@ const CALCULATORS_LIST = [
 
 export default function GlobalSearch({ isOpen, onClose }) {
   const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [filteredExercises, setFilteredExercises] = useState([]);
+  const [filteredBlogs, setFilteredBlogs] = useState([]);
+  const [filteredFoods, setFilteredFoods] = useState([]);
+
   const navigate = useNavigate();
   const inputRef = useRef(null);
 
@@ -27,18 +30,17 @@ export default function GlobalSearch({ isOpen, onClose }) {
       setTimeout(() => inputRef.current?.focus(), 50);
     } else {
       setQuery('');
+      setFilteredExercises([]);
+      setFilteredBlogs([]);
+      setFilteredFoods([]);
     }
   }, [isOpen]);
 
-  // Keyboard shortcut listener (Cmd/Ctrl + K)
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         if (isOpen) onClose();
-        else {
-          // Open search triggered by parent or window event
-        }
       }
       if (e.key === 'Escape' && isOpen) {
         onClose();
@@ -48,36 +50,37 @@ export default function GlobalSearch({ isOpen, onClose }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    const cleanQuery = query.trim();
+    if (!isOpen || !cleanQuery) {
+      setFilteredExercises([]);
+      setFilteredBlogs([]);
+      setFilteredFoods([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const [exRes, blogRes, foodRes] = await Promise.all([
+          exerciseAPI.getAll({ search: cleanQuery, limit: 4 }).catch(() => null),
+          blogAPI.getAll({ search: cleanQuery, limit: 3 }).catch(() => null),
+          nutritionAPI.getFoods(cleanQuery).catch(() => null),
+        ]);
+        setFilteredExercises(exRes?.data?.data || []);
+        setFilteredBlogs(blogRes?.data?.data || []);
+        setFilteredFoods((foodRes?.data?.data?.foods || []).slice(0, 4));
+      } finally {
+        setSearching(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [query, isOpen]);
+
   if (!isOpen) return null;
 
   const cleanQuery = query.toLowerCase().trim();
-
-  const filteredExercises = cleanQuery
-    ? EXERCISES.filter(
-        (ex) =>
-          ex.name.toLowerCase().includes(cleanQuery) ||
-          ex.category.toLowerCase().includes(cleanQuery) ||
-          ex.targetMuscle.toLowerCase().includes(cleanQuery)
-      ).slice(0, 4)
-    : [];
-
-  const filteredBlogs = cleanQuery
-    ? BLOG_POSTS.filter(
-        (b) =>
-          b.title.toLowerCase().includes(cleanQuery) ||
-          b.category.toLowerCase().includes(cleanQuery) ||
-          b.summary.toLowerCase().includes(cleanQuery)
-      ).slice(0, 3)
-    : [];
-
-  const filteredFoods = cleanQuery
-    ? FOOD_DATABASE.filter(
-        (f) =>
-          f.name.toLowerCase().includes(cleanQuery) ||
-          f.category.toLowerCase().includes(cleanQuery)
-      ).slice(0, 4)
-    : [];
-
   const filteredCalculators = cleanQuery
     ? CALCULATORS_LIST.filter(
         (c) =>
@@ -105,9 +108,12 @@ export default function GlobalSearch({ isOpen, onClose }) {
         exit={{ opacity: 0, scale: 0.95, y: -20 }}
         className="w-full max-w-2xl bg-dark-900 border border-dark-600 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
       >
-        {/* Search Input Bar */}
         <div className="flex items-center gap-3 px-5 py-4 border-b border-dark-700 bg-dark-850">
-          <Search className="w-5 h-5 text-neon shrink-0" />
+          {searching ? (
+            <Loader2 className="w-5 h-5 text-neon animate-spin shrink-0" />
+          ) : (
+            <Search className="w-5 h-5 text-neon shrink-0" />
+          )}
           <input
             ref={inputRef}
             type="text"
@@ -129,7 +135,6 @@ export default function GlobalSearch({ isOpen, onClose }) {
           </kbd>
         </div>
 
-        {/* Results Container */}
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
           {!query && (
             <div className="py-8 text-center text-zinc-500 text-sm">
@@ -149,14 +154,13 @@ export default function GlobalSearch({ isOpen, onClose }) {
             </div>
           )}
 
-          {query && !hasResults && (
+          {query && !searching && !hasResults && (
             <div className="py-12 text-center text-zinc-500 text-sm">
               <p>No results found for "{query}".</p>
               <p className="text-xs text-zinc-600 mt-1">Try searching for generic terms like "Chest", "Calories", or "Oats".</p>
             </div>
           )}
 
-          {/* Exercises */}
           {filteredExercises.length > 0 && (
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-neon uppercase tracking-wider mb-2 px-2">
@@ -166,7 +170,7 @@ export default function GlobalSearch({ isOpen, onClose }) {
               <div className="space-y-1">
                 {filteredExercises.map((ex) => (
                   <button
-                    key={ex.id}
+                    key={ex._id || ex.slug}
                     onClick={() => handleSelect(`/workouts?search=${encodeURIComponent(ex.name)}`)}
                     className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-dark-800 transition-colors text-left group border border-transparent hover:border-dark-600"
                   >
@@ -188,7 +192,6 @@ export default function GlobalSearch({ isOpen, onClose }) {
             </div>
           )}
 
-          {/* Calculators */}
           {filteredCalculators.length > 0 && (
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-cyan-400 uppercase tracking-wider mb-2 px-2">
@@ -215,7 +218,6 @@ export default function GlobalSearch({ isOpen, onClose }) {
             </div>
           )}
 
-          {/* Foods */}
           {filteredFoods.length > 0 && (
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-green-400 uppercase tracking-wider mb-2 px-2">
@@ -226,7 +228,7 @@ export default function GlobalSearch({ isOpen, onClose }) {
                 {filteredFoods.map((food) => (
                   <button
                     key={food.id}
-                    onClick={() => handleSelect(`/nutrition?search=${encodeURIComponent(food.name)}`)}
+                    onClick={() => handleSelect('/nutrition')}
                     className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-dark-800 transition-colors text-left group border border-transparent hover:border-dark-600"
                   >
                     <div>
@@ -244,7 +246,6 @@ export default function GlobalSearch({ isOpen, onClose }) {
             </div>
           )}
 
-          {/* Blog Articles */}
           {filteredBlogs.length > 0 && (
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-purple-400 uppercase tracking-wider mb-2 px-2">
@@ -254,8 +255,8 @@ export default function GlobalSearch({ isOpen, onClose }) {
               <div className="space-y-1">
                 {filteredBlogs.map((b) => (
                   <button
-                    key={b.id}
-                    onClick={() => handleSelect(`/blog/${b.id}`)}
+                    key={b._id || b.slug}
+                    onClick={() => handleSelect(`/blog/${b.slug || b._id}`)}
                     className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-dark-800 transition-colors text-left group border border-transparent hover:border-dark-600"
                   >
                     <div className="pr-4">
@@ -275,4 +276,3 @@ export default function GlobalSearch({ isOpen, onClose }) {
     </div>
   );
 }
-

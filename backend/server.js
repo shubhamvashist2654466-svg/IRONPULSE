@@ -42,23 +42,35 @@ app.use(
   })
 );
 
-// CORS configuration for React frontend
-const allowedOrigins = [
-  process.env.CLIENT_URL || 'http://localhost:5173',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:3000',
-];
+// CORS configuration for React frontend (Vercel production + local dev)
+const normalizeOrigin = (url) => (url ? url.trim().replace(/\/+$/, '') : '');
+
+const envOrigins = [
+  ...(process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',') : []),
+  ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : []),
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const devOrigins =
+  process.env.NODE_ENV !== 'production'
+    ? ['http://localhost:5173', 'http://localhost:3000', 'http://127.0.0.1:5173', 'http://127.0.0.1:3000']
+    : ['http://localhost:5173'];
+
+const allowedOrigins = Array.from(new Set([...envOrigins, ...devOrigins]));
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, Postman)
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(null, true); // Dev-friendly permissive origin
+      // Allow requests with no origin (like curl, Postman, server-to-server health checks)
+      if (!origin) {
+        return callback(null, true);
       }
+      const normalized = normalizeOrigin(origin);
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS policy blocked request from origin: ${origin}`));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

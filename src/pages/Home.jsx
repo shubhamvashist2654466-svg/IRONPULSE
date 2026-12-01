@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -18,16 +18,41 @@ import {
   TrendingUp,
   Scale
 } from 'lucide-react';
-import { EXERCISES } from '../data/exercises';
-import { BLOG_POSTS } from '../data/blogPosts';
+import { exerciseAPI, blogAPI } from '../services/api';
 import ExerciseModal from '../components/ExerciseModal';
 import WorkoutCard from '../components/WorkoutCard';
 
 export default function Home() {
   const navigate = useNavigate();
   const [selectedExercise, setSelectedExercise] = useState(null);
+  const [featuredWorkouts, setFeaturedWorkouts] = useState([]);
+  const [totalExerciseCount, setTotalExerciseCount] = useState(13);
+  const [featuredBlogs, setFeaturedBlogs] = useState([]);
 
-  const featuredWorkouts = EXERCISES.slice(0, 4);
+  useEffect(() => {
+    let mounted = true;
+    const loadHomeData = async () => {
+      try {
+        const [exRes, blogRes] = await Promise.all([
+          exerciseAPI.getAll({ limit: 4 }).catch(() => null),
+          blogAPI.getAll({ limit: 3 }).catch(() => null),
+        ]);
+        if (mounted) {
+          setFeaturedWorkouts(exRes?.data?.data || []);
+          if (exRes?.data?.pagination?.total) {
+            setTotalExerciseCount(exRes.data.pagination.total);
+          }
+          setFeaturedBlogs(blogRes?.data?.data || []);
+        }
+      } catch {
+        // Non-blocking on Home
+      }
+    };
+    loadHomeData();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const categories = [
     {
@@ -384,7 +409,7 @@ export default function Home() {
             to="/workouts"
             className="mt-3 sm:mt-0 inline-flex items-center gap-2 text-xs font-bold text-neon hover:underline tracking-wide uppercase"
           >
-            <span>View Full Library ({EXERCISES.length}+)</span>
+            <span>View Full Library ({totalExerciseCount}+)</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
@@ -392,7 +417,7 @@ export default function Home() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {featuredWorkouts.map((exercise) => (
             <WorkoutCard
-              key={exercise.id}
+              key={exercise._id || exercise.slug || exercise.id}
               exercise={exercise}
               onSelect={(ex) => setSelectedExercise(ex)}
             />
@@ -595,10 +620,10 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {BLOG_POSTS.slice(0, 3).map((post) => (
+            {featuredBlogs.map((post) => (
               <div
-                key={post.id}
-                onClick={() => navigate(`/blog/${post.id}`)}
+                key={post._id || post.slug || post.id}
+                onClick={() => navigate(`/blog/${post.slug || post._id || post.id}`)}
                 className="group rounded-2xl bg-dark-850 border border-dark-700 hover:border-neon/40 overflow-hidden cursor-pointer transition-all duration-300 flex flex-col justify-between"
               >
                 <div className="relative h-48 w-full overflow-hidden">
@@ -614,7 +639,9 @@ export default function Home() {
 
                 <div className="p-5 flex-1 flex flex-col justify-between">
                   <div>
-                    <span className="text-[11px] text-zinc-500 font-mono">{post.date} • {post.readTime}</span>
+                    <span className="text-[11px] text-zinc-500 font-mono">
+                      {post.createdAt ? new Date(post.createdAt).toLocaleDateString() : post.date} • {post.readTime}
+                    </span>
                     <h3 className="text-base font-bold text-white group-hover:text-neon transition-colors mt-1 line-clamp-2">
                       {post.title}
                     </h3>

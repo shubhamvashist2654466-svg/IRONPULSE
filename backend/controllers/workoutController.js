@@ -92,7 +92,25 @@ export const updateWorkout = async (req, res, next) => {
       return errorResponse(res, 403, 'Unauthorized. You do not own this workout');
     }
 
-    workout = await Workout.findByIdAndUpdate(req.params.id, req.body, {
+    const allowedFields = [
+      'title',
+      'splitType',
+      'dayOfWeek',
+      'focus',
+      'exercises',
+      'isCompleted',
+      'completedAt',
+      'durationMinutes',
+      'totalVolumeKg',
+    ];
+    const updates = {};
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    workout = await Workout.findByIdAndUpdate(req.params.id, updates, {
       new: true,
       runValidators: true,
     });

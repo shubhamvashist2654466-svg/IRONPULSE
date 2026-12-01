@@ -12,14 +12,12 @@ import {
   Save,
   RotateCcw
 } from 'lucide-react';
-import { useLocalStorage } from '../hooks/useLocalStorage';
-import { STORAGE_KEYS } from '../utils/storage';
 import { useToast } from '../context/ToastContext';
+import { workoutAPI, getErrorMessage } from '../services/api';
 
 export default function WorkoutGenerator() {
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const [, setStoredPlan] = useLocalStorage(STORAGE_KEYS.WORKOUT_PLAN, []);
 
   const [formData, setFormData] = useState({
     age: 26,
@@ -195,17 +193,48 @@ export default function WorkoutGenerator() {
     }, 800);
   };
 
-  const handleExportToPlanner = () => {
+  const handleExportToPlanner = async () => {
     if (!generatedPlan) return;
-    setStoredPlan(generatedPlan.days);
-    showToast({
-      type: 'success',
-      title: 'Saved to Workout Planner!',
-      message: 'Redirecting to your active weekly schedule...'
-    });
-    setTimeout(() => {
-      navigate('/planner');
-    }, 1000);
+    try {
+      const existingRes = await workoutAPI.getAll();
+      const existingWorkouts = existingRes?.data?.data?.workouts || [];
+      await Promise.all(existingWorkouts.map((w) => workoutAPI.remove(w._id)));
+
+      await Promise.all(
+        generatedPlan.days.map((d) =>
+          workoutAPI.create({
+            title: `${d.day} - ${d.focus}`,
+            splitType: 'Custom',
+            dayOfWeek: d.day,
+            focus: d.focus,
+            durationMinutes: Number(formData.duration) || 60,
+            exercises: (d.exercises || []).map((ex) => ({
+              name: ex.name,
+              sets: Number(ex.sets) || 3,
+              reps: String(ex.reps || '8-12'),
+              restSeconds: parseInt(String(ex.rest || '90'), 10) || 90,
+              weight: '0 kg',
+              completed: false,
+            })),
+          })
+        )
+      );
+
+      showToast({
+        type: 'success',
+        title: 'Saved to Workout Planner!',
+        message: 'Your generated split has been saved to MongoDB. Redirecting...',
+      });
+      setTimeout(() => {
+        navigate('/planner');
+      }, 600);
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Save Failed',
+        message: getErrorMessage(err, 'Could not save generated workout plan.'),
+      });
+    }
   };
 
   return (

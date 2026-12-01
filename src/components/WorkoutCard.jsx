@@ -7,16 +7,24 @@ export default function WorkoutCard({ exercise, onSelect, onAddToPlanner }) {
   const { isFavorite, toggleFavorite } = useAuth();
   const { showToast } = useToast();
 
-  const favorite = isFavorite(exercise.id);
+  const favorite = isFavorite(exercise);
 
-  const handleFavoriteClick = (e) => {
+  const handleFavoriteClick = async (e) => {
     e.stopPropagation();
-    toggleFavorite(exercise.id);
-    showToast({
-      type: 'success',
-      title: favorite ? 'Removed' : 'Added to Favorites',
-      message: `${exercise.name} ${favorite ? 'removed from' : 'saved to'} favorites.`
-    });
+    const res = await toggleFavorite(exercise);
+    if (res.success) {
+      showToast({
+        type: 'success',
+        title: res.isFavorite ? 'Added to Favorites' : 'Removed',
+        message: `${exercise.name} ${res.isFavorite ? 'saved to' : 'removed from'} favorites.`,
+      });
+    } else {
+      showToast({
+        type: 'error',
+        title: 'Error',
+        message: res.message || 'Could not update favorites.',
+      });
+    }
   };
 
   const handleAdd = (e) => {
@@ -25,9 +33,9 @@ export default function WorkoutCard({ exercise, onSelect, onAddToPlanner }) {
       onAddToPlanner(exercise);
     } else {
       showToast({
-        type: 'success',
-        title: 'Added to Planner',
-        message: `${exercise.name} added to your weekly planner.`
+        type: 'info',
+        title: 'Open Workout Planner',
+        message: 'Visit Workout Planner to assign exercises to any day.',
       });
     }
   };
@@ -122,4 +130,3 @@ export default function WorkoutCard({ exercise, onSelect, onAddToPlanner }) {
     </div>
   );
 }
-

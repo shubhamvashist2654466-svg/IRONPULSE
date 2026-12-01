@@ -30,6 +30,15 @@ export const getDietPlanById = async (req, res, next) => {
       return errorResponse(res, 404, 'Diet plan not found');
     }
 
+    if (
+      !plan.isTemplate &&
+      plan.user &&
+      plan.user.toString() !== req.user.id &&
+      req.user.role !== 'admin'
+    ) {
+      return errorResponse(res, 403, 'Unauthorized access to this diet plan');
+    }
+
     return successResponse(res, 200, 'Diet plan retrieved', { plan });
   } catch (error) {
     next(error);
@@ -95,7 +104,25 @@ export const updateDietPlan = async (req, res, next) => {
       return errorResponse(res, 403, 'Unauthorized to edit this diet plan');
     }
 
-    plan = await DietPlan.findByIdAndUpdate(req.params.id, req.body, {
+    const allowedFields = [
+      'planName',
+      'fitnessGoal',
+      'dietaryPreference',
+      'dailyCalorieTarget',
+      'proteinTarget',
+      'carbohydrateTarget',
+      'fatTarget',
+      'description',
+      'mealSchedule',
+    ];
+    const updates = {};
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    plan = await DietPlan.findByIdAndUpdate(req.params.id, updates, {
       new: true,
       runValidators: true,
     });

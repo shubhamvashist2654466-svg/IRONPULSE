@@ -1,23 +1,42 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { STORAGE_KEYS, DEFAULT_USER } from '../utils/storage';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { STORAGE_KEYS } from '../utils/storage';
+import {
+  authAPI,
+  userAPI,
+  getStoredToken,
+  clearStoredSession,
+  getErrorMessage,
+} from '../services/api';
 
 const AuthContext = createContext(null);
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-const BACKEND_URL = `${API_BASE.replace(/\/+$/, '')}/api/v1/auth`;
-const REGISTERED_USERS_KEY = 'ironpulse_registered_athletes';
+function extractFavoriteKeys(favoriteExercises = []) {
+  if (!Array.isArray(favoriteExercises)) return [];
+  const keys = [];
+  favoriteExercises.forEach((item) => {
+    if (typeof item === 'string') {
+      keys.push(item);
+    } else if (item && typeof item === 'object') {
+      if (item._id) keys.push(String(item._id));
+      if (item.slug) keys.push(String(item.slug));
+    }
+  });
+  return Array.from(new Set(keys));
+}
+
+function formatUserWithMembership(rawUser) {
+  if (!rawUser) return null;
+  return {
+    ...rawUser,
+    id: rawUser.id || rawUser._id,
+    membership:
+      rawUser.membership ||
+      (rawUser.role === 'admin' ? 'ADMIN ATHLETE' : 'PRO ATHLETE'),
+  };
+}
 
 export function AuthProvider({ children }) {
-  // Read token from localStorage or sessionStorage
-  const [token, setToken] = useState(() => {
-    return (
-      localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN) ||
-      sessionStorage.getItem(STORAGE_KEYS.AUTH_TOKEN) ||
-      null
-    );
-  });
-
-  // Read user profile from localStorage or sessionStorage
+  const [token, setToken] = useState(() => getStoredToken());
   const [user, setUser] = useState(() => {
     try {
       const stored =
@@ -28,302 +47,261 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-
+  const [sessionVerified, setSessionVerified] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [favorites, setFavorites] = useState([]);
 
-  // Favorites persistence
-  const [favorites, setFavorites] = useState(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.FAVORITE_EXERCISES);
-      return stored
-        ? JSON.parse(stored)
-        : ['barbell-bench-press', 'barbell-back-squat', 'conventional-deadlift'];
-    } catch {
-      return ['barbell-bench-press', 'barbell-back-squat', 'conventional-deadlift'];
-    }
-  });
+  const clearLocalAuth = useCallback(() => {
+    clearStoredSession();
+    setToken(null);
+    setUser(null);
+    setSessionVerified(false);
+    setFavorites([]);
+  }, []);
 
-  // Session verification on mount
+  // Verify existing token with backend /api/v1/auth/me on application load
   useEffect(() => {
-    const verifySession = async () => {
-      const savedToken =
-        localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN) ||
-        sessionStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
+    let mounted = true;
 
+    const verifySession = async () => {
+      const savedToken = getStoredToken();
       if (!savedToken) {
-        setToken(null);
-        setUser(null);
-        setLoading(false);
+        if (mounted) {
+          clearLocalAuth();
+          setLoading(false);
+        }
         return;
       }
 
-      // If token exists, verify with backend if accessible, otherwise maintain session
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 1200);
+        const { data } = await authAPI.getMe();
+        const verifiedUser = formatUserWithMembership(data?.data?.user);
 
-        const response = await fetch(`${BACKEND_URL}/me`, {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${savedToken}`,
-            'Content-Type': 'application/json',
-          },
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
+        if (mounted && verifiedUser) {
+          setToken(savedToken);
+          setUser(verifiedUser);
+          setSessionVerified(true);
+          setFavorites(extractFavoriteKeys(verifiedUser.favoriteExercises));
 
-        if (response.ok) {
-          const data = await response.json();
-          if (data?.data?.user) {
-            setUser(data.data.user);
-            localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(data.data.user));
-          }
-        } else if (response.status === 401) {
-          // Token expired or invalid on server
-          logout();
+          const targetStorage = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)
+            ? localStorage
+            : sessionStorage;
+          targetStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(verifiedUser));
+        } else if (mounted) {
+          clearLocalAuth();
         }
       } catch (err) {
-        // Backend offline or timeout: keep client-side session if valid format
-        console.debug('Backend verification offline or unreachable; using persisted session.');
+        if (mounted) {
+          clearLocalAuth();
+        }
       } finally {
-        setLoading(false);
+        if (mounted) {
+          setLoading(false);
+        }
       }
     };
 
     verifySession();
-  }, []);
 
-  const isAuthenticated = Boolean(token && user);
+    const handleAuthExpired = () => {
+      if (mounted) {
+        clearLocalAuth();
+        setLoading(false);
+      }
+    };
 
-  /**
-   * Login method
-   * Communicates with backend when available, with intelligent fallback.
-   */
+    window.addEventListener('ironpulse:auth-expired', handleAuthExpired);
+    return () => {
+      mounted = false;
+      window.removeEventListener('ironpulse:auth-expired', handleAuthExpired);
+    };
+  }, [clearLocalAuth]);
+
+  const isAuthenticated = Boolean(token && user && sessionVerified);
+
   const login = async (email, password, rememberMe = true) => {
-    const storageTarget = rememberMe ? localStorage : sessionStorage;
-
-    // 1. Try backend authentication first
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
-
-      const response = await fetch(`${BACKEND_URL}/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-        signal: controller.signal,
+      const { data } = await authAPI.login({
+        email: email.trim(),
+        password,
       });
-      clearTimeout(timeoutId);
 
-      const data = await response.json();
+      const loggedUser = formatUserWithMembership(data?.data?.user);
+      const authToken = data?.data?.token;
 
-      if (response.ok && data?.data?.token) {
-        const loggedUser = {
-          ...data.data.user,
-          membership: data.data.user.role === 'admin' ? 'ADMIN ATHLETE' : 'PRO ATHLETE',
-        };
-        setToken(data.data.token);
-        setUser(loggedUser);
-        storageTarget.setItem(STORAGE_KEYS.AUTH_TOKEN, data.data.token);
-        storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(loggedUser));
-        return { success: true, user: loggedUser };
-      } else if (!response.ok && response.status < 500) {
-        // Explicit 400 or 401 credential failure from backend
+      if (!loggedUser || !authToken) {
         return {
           success: false,
-          message: data?.message || 'Invalid credentials. Please verify your email and password.',
+          message: 'Unexpected response from authentication server.',
         };
       }
-    } catch (netErr) {
-      // Backend offline: proceed to verified offline athlete store
-      console.debug('Backend offline. Attempting offline athlete credentials verification.');
-    }
 
-    // 2. Client-side verified athlete credentials verification (Demo + Registered users)
-    const normalizedEmail = email.trim().toLowerCase();
+      clearStoredSession();
+      const storageTarget = rememberMe ? localStorage : sessionStorage;
+      storageTarget.setItem(STORAGE_KEYS.AUTH_TOKEN, authToken);
+      storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(loggedUser));
 
-    // Check demo credentials
-    if (
-      normalizedEmail === 'alex.mercer@ironpulse.io' &&
-      password === 'IronPulse#2026'
-    ) {
-      const demoUser = { ...DEFAULT_USER };
-      const simToken = 'ironpulse_jwt_demo_' + Date.now();
-      setToken(simToken);
-      setUser(demoUser);
-      storageTarget.setItem(STORAGE_KEYS.AUTH_TOKEN, simToken);
-      storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(demoUser));
-      return { success: true, user: demoUser };
-    }
+      setToken(authToken);
+      setUser(loggedUser);
+      setSessionVerified(true);
 
-    // Check locally registered accounts
-    try {
-      const registeredRaw = localStorage.getItem(REGISTERED_USERS_KEY);
-      const registeredList = registeredRaw ? JSON.parse(registeredRaw) : [];
-      const matched = registeredList.find(
-        (u) => u.email.toLowerCase() === normalizedEmail && u.password === password
-      );
-
-      if (matched) {
-        const { password: _, ...safeUser } = matched;
-        const simToken = 'ironpulse_jwt_user_' + Date.now();
-        setToken(simToken);
-        setUser(safeUser);
-        storageTarget.setItem(STORAGE_KEYS.AUTH_TOKEN, simToken);
-        storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(safeUser));
-        return { success: true, user: safeUser };
+      // Load full user profile (with favorite exercises)
+      try {
+        const profileRes = await userAPI.getProfile();
+        const fullUser = formatUserWithMembership(profileRes?.data?.data?.user);
+        if (fullUser) {
+          setUser(fullUser);
+          setFavorites(extractFavoriteKeys(fullUser.favoriteExercises));
+          storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(fullUser));
+        }
+      } catch {
+        // Non-blocking: base user data is already available
       }
-    } catch (e) {
-      console.error('Error verifying local accounts', e);
-    }
 
-    // If demo account entered with wrong password
-    if (normalizedEmail === 'alex.mercer@ironpulse.io') {
+      return { success: true, user: loggedUser };
+    } catch (error) {
       return {
         success: false,
-        message: 'Invalid password for Alex Mercer. Password should be: IronPulse#2026',
+        message: getErrorMessage(
+          error,
+          'Invalid email or password. Please verify your credentials.'
+        ),
       };
     }
-
-    return {
-      success: false,
-      message: 'Invalid email or password. Please check your credentials or register a new athlete account.',
-    };
   };
 
-  /**
-   * Signup method
-   * Validates matching passwords, length, and creates athlete record.
-   */
   const signup = async (userData) => {
-    const { password, confirmPassword, email, name } = userData;
+    const { password, confirmPassword } = userData;
 
     if (!password || !confirmPassword) {
       return { success: false, message: 'Both password fields are mandatory.' };
     }
-
     if (password !== confirmPassword) {
       return { success: false, message: 'Passwords do not match. Please try again.' };
     }
-
     if (password.length < 8) {
       return { success: false, message: 'Password must be at least 8 characters long.' };
     }
 
-    // 1. Try backend registration
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
-
-      const response = await fetch(`${BACKEND_URL}/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(userData),
-        signal: controller.signal,
+      const { data } = await authAPI.register({
+        ...userData,
+        email: userData.email.trim(),
       });
-      clearTimeout(timeoutId);
 
-      const data = await response.json();
+      const newUser = formatUserWithMembership(data?.data?.user);
+      const authToken = data?.data?.token;
 
-      if (response.ok && data?.data?.token) {
-        const newUser = {
-          ...data.data.user,
-          membership: data.data.user.role === 'admin' ? 'ADMIN ATHLETE' : 'PRO ATHLETE',
-        };
-        setToken(data.data.token);
-        setUser(newUser);
-        localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, data.data.token);
-        localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(newUser));
-        return { success: true, user: newUser };
-      } else if (!response.ok) {
+      if (!newUser || !authToken) {
         return {
           success: false,
-          message: data?.message || data?.errors?.[0]?.msg || 'Registration failed.',
+          message: 'Unexpected response during athlete registration.',
         };
       }
-    } catch (netErr) {
-      console.debug('Backend offline. Creating local athlete profile.');
+
+      clearStoredSession();
+      localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, authToken);
+      localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(newUser));
+
+      setToken(authToken);
+      setUser(newUser);
+      setSessionVerified(true);
+      setFavorites([]);
+
+      return { success: true, user: newUser };
+    } catch (error) {
+      return {
+        success: false,
+        message: getErrorMessage(error, 'Registration failed. Please check your inputs.'),
+      };
     }
+  };
 
-    // 2. Client-side fallback registration
-    const newAthlete = {
-      ...DEFAULT_USER,
-      id: 'usr_' + Date.now(),
-      name: name || 'Athlete',
-      email: email.trim().toLowerCase(),
-      age: userData.age || 25,
-      gender: userData.gender || 'male',
-      height: userData.height || 178,
-      weight: userData.weight || 75,
-      goal: userData.goal || 'muscle_gain',
-      dietaryPreference: userData.dietaryPreference || 'non_vegetarian',
-      membership: 'PRO ATHLETE',
-      joinedDate: 'Just Now',
-      workoutsCompleted: 0,
-      streakDays: 1,
-    };
-
-    // Store in registered athletes list for future offline logins
+  const logout = async () => {
     try {
-      const registeredRaw = localStorage.getItem(REGISTERED_USERS_KEY);
-      const registeredList = registeredRaw ? JSON.parse(registeredRaw) : [];
-      // Prevent duplicate email
-      const existing = registeredList.find(
-        (u) => u.email.toLowerCase() === newAthlete.email
-      );
-      if (existing) {
-        return {
-          success: false,
-          message: 'An athlete account with this email address already exists. Please log in.',
-        };
+      if (getStoredToken()) {
+        await authAPI.logout();
       }
-      registeredList.push({ ...newAthlete, password });
-      localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(registeredList));
-    } catch (e) {
-      console.error('Error saving local athlete', e);
+    } catch {
+      // Proceed with local session teardown regardless of network status
+    } finally {
+      clearLocalAuth();
     }
-
-    const simToken = 'ironpulse_jwt_' + Date.now();
-    setToken(simToken);
-    setUser(newAthlete);
-    localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, simToken);
-    localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(newAthlete));
-
-    return { success: true, user: newAthlete };
   };
 
-  /**
-   * Logout method
-   * Completely clears session and storage.
-   */
-  const logout = () => {
-    localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-    localStorage.removeItem(STORAGE_KEYS.USER_PROFILE);
-    sessionStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-    sessionStorage.removeItem(STORAGE_KEYS.USER_PROFILE);
-    setToken(null);
-    setUser(null);
+  const refreshProfile = useCallback(async () => {
+    try {
+      const { data } = await userAPI.getProfile();
+      const freshUser = formatUserWithMembership(data?.data?.user);
+      if (freshUser) {
+        setUser(freshUser);
+        setFavorites(extractFavoriteKeys(freshUser.favoriteExercises));
+        const storageTarget = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)
+          ? localStorage
+          : sessionStorage;
+        storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(freshUser));
+      }
+      return { success: true, user: freshUser };
+    } catch (error) {
+      return { success: false, message: getErrorMessage(error) };
+    }
+  }, []);
+
+  const updateProfile = async (updatedFields) => {
+    try {
+      const { data } = await userAPI.updateProfile(updatedFields);
+      const updatedUser = formatUserWithMembership(data?.data?.user);
+      if (updatedUser) {
+        setUser(updatedUser);
+        setFavorites(extractFavoriteKeys(updatedUser.favoriteExercises));
+        const storageTarget = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)
+          ? localStorage
+          : sessionStorage;
+        storageTarget.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedUser));
+      }
+      return { success: true, user: updatedUser };
+    } catch (error) {
+      return {
+        success: false,
+        message: getErrorMessage(error, 'Failed to update athlete profile.'),
+      };
+    }
   };
 
-  const updateProfile = (updatedFields) => {
-    setUser((prev) => {
-      const updated = { ...prev, ...updatedFields };
-      localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updated));
-      return updated;
-    });
+  const toggleFavorite = async (exerciseOrId) => {
+    const identifier =
+      typeof exerciseOrId === 'string'
+        ? exerciseOrId
+        : exerciseOrId?._id || exerciseOrId?.slug || exerciseOrId?.id;
+
+    if (!identifier) return { success: false };
+
+    try {
+      const { data } = await userAPI.toggleFavorite(identifier);
+      // Sync exact favorites list from backend
+      await refreshProfile();
+      return {
+        success: true,
+        isFavorite: Boolean(data?.data?.isFavorite),
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: getErrorMessage(error, 'Failed to update favorite exercise.'),
+      };
+    }
   };
 
-  const toggleFavorite = (exerciseId) => {
-    setFavorites((prev) => {
-      const next = prev.includes(exerciseId)
-        ? prev.filter((id) => id !== exerciseId)
-        : [...prev, exerciseId];
-      localStorage.setItem(STORAGE_KEYS.FAVORITE_EXERCISES, JSON.stringify(next));
-      return next;
-    });
+  const isFavorite = (exerciseOrId) => {
+    if (!exerciseOrId) return false;
+    if (typeof exerciseOrId === 'string') {
+      return favorites.includes(exerciseOrId);
+    }
+    const candidates = [exerciseOrId._id, exerciseOrId.slug, exerciseOrId.id]
+      .filter(Boolean)
+      .map(String);
+    return candidates.some((key) => favorites.includes(key));
   };
-
-  const isFavorite = (exerciseId) => favorites.includes(exerciseId);
 
   return (
     <AuthContext.Provider
@@ -335,6 +313,7 @@ export function AuthProvider({ children }) {
         login,
         signup,
         logout,
+        refreshProfile,
         updateProfile,
         favorites,
         toggleFavorite,

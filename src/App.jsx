@@ -53,6 +53,14 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="/dashboard"
+                  element={
+                    <ProtectedRoute>
+                      <Home />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="/workouts"
                   element={
                     <ProtectedRoute>

@@ -23,7 +23,7 @@ export const connectDB = async () => {
 
     const conn = await mongoose.connect(mongoUri, {
       autoIndex: true,
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 15000,
     });
 
     console.log(`✅ MongoDB Atlas Connected: ${conn.connection.host}/${conn.connection.name}`);

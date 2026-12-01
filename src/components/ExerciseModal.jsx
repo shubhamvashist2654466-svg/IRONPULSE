@@ -10,15 +10,23 @@ export default function ExerciseModal({ exercise, isOpen, onClose, onAddToPlanne
 
   if (!isOpen || !exercise) return null;
 
-  const favorite = isFavorite(exercise.id);
+  const favorite = isFavorite(exercise);
 
-  const handleFavoriteClick = () => {
-    toggleFavorite(exercise.id);
-    showToast({
-      type: 'success',
-      title: favorite ? 'Removed from Saved' : 'Saved to Favorites',
-      message: `${exercise.name} ${favorite ? 'removed from' : 'added to'} your favorite exercises.`
-    });
+  const handleFavoriteClick = async () => {
+    const res = await toggleFavorite(exercise);
+    if (res.success) {
+      showToast({
+        type: 'success',
+        title: res.isFavorite ? 'Saved to Favorites' : 'Removed from Saved',
+        message: `${exercise.name} ${res.isFavorite ? 'added to' : 'removed from'} your favorite exercises.`
+      });
+    } else {
+      showToast({
+        type: 'error',
+        title: 'Update Failed',
+        message: res.message || 'Unable to update favorite status.'
+      });
+    }
   };
 
   const handleAddPlanner = () => {

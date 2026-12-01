@@ -60,6 +60,11 @@ export const errorHandler = (err, req, res, next) => {
     message = 'File size limit exceeded. Maximum file size allowed is 5MB.';
   }
 
+  // CORS policy rejection
+  if (err.message && err.message.startsWith('CORS policy')) {
+    statusCode = 403;
+  }
+
   if (process.env.NODE_ENV === 'development' && statusCode >= 500) {
     console.error('💥 Error Stack:', err.stack);
   }

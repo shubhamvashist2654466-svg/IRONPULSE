@@ -12,14 +12,13 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { calculateDailyCalories } from '../utils/calculations';
-import { useLocalStorage } from '../hooks/useLocalStorage';
-import { STORAGE_KEYS } from '../utils/storage';
 import { useToast } from '../context/ToastContext';
+import { dietPlanAPI, getErrorMessage } from '../services/api';
 
 export default function DietGenerator() {
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const [, setStoredDiet] = useLocalStorage(STORAGE_KEYS.SAVED_DIET_PLAN, null);
+  const [saving, setSaving] = useState(false);
 
   const [formData, setFormData] = useState({
     age: 26,
@@ -164,14 +163,47 @@ export default function DietGenerator() {
     }, 700);
   };
 
-  const handleSaveToProfile = () => {
+  const handleSaveToProfile = async () => {
     if (!generatedPlan) return;
-    setStoredDiet(generatedPlan);
-    showToast({
-      type: 'success',
-      title: 'Diet Plan Saved!',
-      message: 'Plan saved to your athlete profile.'
-    });
+    setSaving(true);
+    try {
+      const mappedGoal =
+        formData.goal === 'fast_fat_loss' ? 'fat_loss' : formData.goal;
+
+      await dietPlanAPI.create({
+        planName: generatedPlan.name,
+        fitnessGoal: mappedGoal,
+        dietaryPreference: formData.dietaryPreference,
+        dailyCalorieTarget: generatedPlan.totals.calories,
+        proteinTarget: generatedPlan.totals.protein,
+        carbohydrateTarget: generatedPlan.totals.carbs,
+        fatTarget: generatedPlan.totals.fats,
+        description: `Personalized ${formData.mealsPerDay}-meal protocol for ${formData.dietaryPreference.replace('_', ' ')} athlete.`,
+        mealSchedule: generatedPlan.meals.map((m) => ({
+          title: m.title,
+          timing: m.title.match(/\((.*?)\)/)?.[1] || '08:00 AM',
+          calories: m.calories,
+          protein: m.protein,
+          carbs: m.carbs,
+          fats: m.fats,
+          items: m.items,
+        })),
+      });
+
+      showToast({
+        type: 'success',
+        title: 'Diet Plan Saved!',
+        message: 'Plan saved to MongoDB. View it anytime under Nutrition -> Diet Plans.',
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Save Failed',
+        message: getErrorMessage(err, 'Could not save diet plan to server.'),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -378,10 +410,11 @@ export default function DietGenerator() {
 
                 <button
                   onClick={handleSaveToProfile}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neon text-black font-extrabold text-xs hover:bg-neon-hover shadow-neon-sm transition-all shrink-0"
+                  disabled={saving}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neon text-black font-extrabold text-xs hover:bg-neon-hover shadow-neon-sm transition-all shrink-0 disabled:opacity-60"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Save to Profile</span>
+                  <span>{saving ? 'Saving...' : 'Save to Profile'}</span>
                 </button>
               </div>
 

@@ -1,30 +1,72 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Zap, Mail, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Zap, Mail, Lock, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { authAPI, getErrorMessage } from '../services/api';
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const { showToast } = useToast();
+  const navigate = useNavigate();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMessage('');
+
     if (!email || !email.includes('@')) {
-      showToast({
-        type: 'error',
-        title: 'Invalid Email',
-        message: 'Please provide a valid athlete email address.'
-      });
+      setErrorMessage('Please provide a valid athlete email address.');
       return;
     }
 
-    setSubmitted(true);
-    showToast({
-      type: 'success',
-      title: 'Reset Link Dispatched!',
-      message: 'Simulated password reset email sent to your inbox.'
-    });
+    setLoading(true);
+    try {
+      const { data } = await authAPI.forgotPassword({ email: email.trim() });
+      const simulated = data?.data?.simulatedResetToken || '';
+      if (simulated) setResetToken(simulated);
+      setSubmitted(true);
+      showToast({
+        type: 'success',
+        title: 'Recovery Request Sent',
+        message: data?.message || 'Password recovery instructions generated.',
+      });
+    } catch (err) {
+      const msg = getErrorMessage(err, 'Unable to send reset request.');
+      setErrorMessage(msg);
+      showToast({ type: 'error', title: 'Request Failed', message: msg });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    if (!resetToken.trim() || newPassword.length < 8) {
+      setErrorMessage('Provide the reset token and a new password (min 8 characters).');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await authAPI.resetPassword({ token: resetToken.trim(), password: newPassword });
+      showToast({
+        type: 'success',
+        title: 'Password Reset Successful',
+        message: 'You can now sign in with your new password.',
+      });
+      navigate('/login');
+    } catch (err) {
+      const msg = getErrorMessage(err, 'Invalid or expired reset token.');
+      setErrorMessage(msg);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -42,19 +84,71 @@ export default function ForgotPassword() {
           </p>
         </div>
 
+        {errorMessage && (
+          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 flex items-center gap-2 text-red-400 text-xs">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
         {submitted ? (
-          <div className="p-6 rounded-2xl bg-dark-850 border border-neon/30 text-center space-y-3">
-            <CheckCircle2 className="w-8 h-8 text-neon mx-auto" />
-            <h4 className="text-sm font-bold text-white">Reset Link Dispatched</h4>
-            <p className="text-xs text-zinc-300 leading-relaxed">
-              We've dispatched password recovery instructions to <strong className="text-neon">{email}</strong>.
-            </p>
-            <Link
-              to="/login"
-              className="inline-block mt-4 text-xs font-bold text-neon hover:underline"
-            >
-              Return to Login
-            </Link>
+          <div className="p-6 rounded-2xl bg-dark-850 border border-neon/30 space-y-4">
+            <div className="text-center space-y-2">
+              <CheckCircle2 className="w-8 h-8 text-neon mx-auto" />
+              <h4 className="text-sm font-bold text-white">Recovery Token Generated</h4>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                Instructions prepared for <strong className="text-neon">{email}</strong>.
+              </p>
+            </div>
+
+            <form onSubmit={handleResetSubmit} className="space-y-3 pt-2 border-t border-dark-700">
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-400 uppercase block mb-1">
+                  Reset Token
+                </label>
+                <input
+                  type="text"
+                  placeholder="Paste reset token"
+                  value={resetToken}
+                  onChange={(e) => setResetToken(e.target.value)}
+                  required
+                  className="w-full bg-dark-800 border border-dark-600 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-neon"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-400 uppercase block mb-1">
+                  New Password (8+ chars)
+                </label>
+                <div className="relative">
+                  <Lock className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    placeholder="New password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    className="w-full bg-dark-800 border border-dark-600 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-neon"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-neon text-black font-extrabold text-xs uppercase hover:bg-neon-hover transition-all"
+              >
+                {loading ? 'Resetting...' : 'Confirm Password Reset'}
+              </button>
+            </form>
+
+            <div className="text-center">
+              <Link
+                to="/login"
+                className="inline-block text-xs font-bold text-neon hover:underline"
+              >
+                Return to Login
+              </Link>
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -77,9 +171,10 @@ export default function ForgotPassword() {
 
             <button
               type="submit"
+              disabled={loading}
               className="w-full py-3.5 rounded-xl bg-neon text-black font-extrabold text-xs uppercase tracking-wide hover:bg-neon-hover shadow-neon-sm transition-all"
             >
-              Send Password Reset Link
+              {loading ? 'Sending Request...' : 'Send Password Reset Link'}
             </button>
           </form>
         )}
@@ -97,4 +192,3 @@ export default function ForgotPassword() {
     </div>
   );
 }
-
