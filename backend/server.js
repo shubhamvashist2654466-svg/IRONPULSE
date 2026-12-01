@@ -35,6 +35,9 @@ dotenv.config(); // fallback to current working directory if present
 
 const app = express();
 
+// Trust Render / reverse-proxy headers (required for express-rate-limit behind Render proxy)
+app.set('trust proxy', 1);
+
 // Security: Helmet HTTP Headers
 app.use(
   helmet({
@@ -75,6 +78,7 @@ app.use(
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    optionsSuccessStatus: 204,
   })
 );
 
@@ -179,7 +183,7 @@ const startServer = async () => {
   // Connect to MongoDB
   await connectDB();
 
-  const server = app.listen(PORT, () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`
 ╔════════════════════════════════════════════════════════════╗
 ║                   IRONPULSE API SERVER                     ║

@@ -6,17 +6,21 @@ import { STORAGE_KEYS } from '../utils/storage';
  * - Production requires VITE_API_BASE_URL (e.g. https://your-backend.onrender.com/api/v1)
  * - Local development defaults to http://localhost:5000/api/v1
  */
+function normalizeApiBase(rawUrl) {
+  const clean = rawUrl.trim().replace(/\/+$/, '');
+  return clean.endsWith('/api/v1') ? clean : `${clean}/api/v1`;
+}
+
 function resolveApiBaseUrl() {
   const configuredBase = import.meta.env.VITE_API_BASE_URL?.trim();
   if (configuredBase) {
-    return configuredBase.replace(/\/+$/, '');
+    return normalizeApiBase(configuredBase);
   }
 
-  // Backward-compatible support if VITE_API_URL was configured without /api/v1
+  // Backward-compatible support if VITE_API_URL was configured
   const legacyUrl = import.meta.env.VITE_API_URL?.trim();
   if (legacyUrl) {
-    const clean = legacyUrl.replace(/\/+$/, '');
-    return clean.endsWith('/api/v1') ? clean : `${clean}/api/v1`;
+    return normalizeApiBase(legacyUrl);
   }
 
   if (import.meta.env.DEV) {
@@ -47,6 +51,9 @@ export function clearStoredSession() {
 
 export function getErrorMessage(error, fallback = 'An unexpected server error occurred.') {
   if (!error) return fallback;
+  if (error.isConfigError && error.message) {
+    return error.message;
+  }
   const responseData = error.response?.data;
   if (responseData?.errors && Array.isArray(responseData.errors) && responseData.errors.length > 0) {
     return responseData.errors[0].message || responseData.errors[0].msg || responseData.message || fallback;
@@ -58,7 +65,7 @@ export function getErrorMessage(error, fallback = 'An unexpected server error oc
     return 'Server is waking up or timed out. Please retry in a few seconds.';
   }
   if (error.message === 'Network Error' || !error.response) {
-    return 'Unable to reach IRONPULSE API server. Check your connection or backend status.';
+    return `Unable to reach IRONPULSE API server (${API_BASE_URL || 'URL not configured'}). Check Render backend status or CORS settings.`;
   }
   return error.message || fallback;
 }
@@ -75,9 +82,11 @@ const api = axios.create({
 api.interceptors.request.use(
   (config) => {
     if (!API_BASE_URL && import.meta.env.PROD) {
-      return Promise.reject(
-        new Error('VITE_API_BASE_URL is not configured in the Vercel production environment.')
+      const configErr = new Error(
+        'Frontend API URL missing: Set VITE_API_BASE_URL in Vercel Environment Variables and redeploy.'
       );
+      configErr.isConfigError = true;
+      return Promise.reject(configErr);
     }
 
     const token = getStoredToken();
