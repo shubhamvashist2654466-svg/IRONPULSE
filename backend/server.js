@@ -50,17 +50,26 @@ const normalizeOrigin = (url) => (url ? url.trim().replace(/\/+$/, '') : '');
 
 const envOrigins = [
   ...(process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',') : []),
+  ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',') : []),
   ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : []),
 ]
   .map(normalizeOrigin)
   .filter(Boolean);
 
-const devOrigins =
-  process.env.NODE_ENV !== 'production'
-    ? ['http://localhost:5173', 'http://localhost:3000', 'http://127.0.0.1:5173', 'http://127.0.0.1:3000']
-    : ['http://localhost:5173'];
+const devOrigins = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:3000',
+];
 
 const allowedOrigins = Array.from(new Set([...envOrigins, ...devOrigins]));
+const ironpulseVercelPattern = /^https:\/\/[a-z0-9-]*ironpulse[a-z0-9-]*\.vercel\.app$/i;
+
+const isAllowedOrigin = (origin) => {
+  const normalized = normalizeOrigin(origin);
+  return allowedOrigins.includes(normalized) || ironpulseVercelPattern.test(normalized);
+};
 
 app.use(
   cors({
@@ -69,8 +78,7 @@ app.use(
       if (!origin) {
         return callback(null, true);
       }
-      const normalized = normalizeOrigin(origin);
-      if (allowedOrigins.includes(normalized)) {
+      if (isAllowedOrigin(origin)) {
         return callback(null, true);
       }
       return callback(new Error(`CORS policy blocked request from origin: ${origin}`));
@@ -157,6 +165,42 @@ app.get('/', (req, res) => {
 
 // Mount API v1 Routes
 const API_PREFIX = '/api/v1';
+
+// API v1 index info route
+app.get(API_PREFIX, (req, res) => {
+  res.status(200).json({
+    success: true,
+    name: 'IRONPULSE REST API v1',
+    status: 'online',
+    health: '/api/health',
+  });
+});
+
+// Lazy DB reconnect (max once every 30s) / fail-fast guard for DB-backed routes when Atlas is disconnected
+const DB_EXEMPT_PATHS = ['/nutrition/foods', '/calculators'];
+let lastReconnectAttempt = 0;
+app.use(API_PREFIX, async (req, res, next) => {
+  if (DB_EXEMPT_PATHS.some((p) => req.path.startsWith(p))) {
+    return next();
+  }
+  if (mongoose.connection.readyState === 1) {
+    return next();
+  }
+  const now = Date.now();
+  if (mongoose.connection.readyState === 0 && now - lastReconnectAttempt > 30000) {
+    lastReconnectAttempt = now;
+    await connectDB();
+  }
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      success: false,
+      statusCode: 503,
+      message:
+        'Database connection unavailable. Please verify MONGODB_URI and ensure 0.0.0.0/0 is whitelisted in MongoDB Atlas Network Access.',
+    });
+  }
+  return next();
+});
 
 app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/users`, userRoutes);

@@ -6,29 +6,32 @@ import { STORAGE_KEYS } from '../utils/storage';
  * - Production requires VITE_API_BASE_URL (e.g. https://your-backend.onrender.com/api/v1)
  * - Local development defaults to http://localhost:5000/api/v1
  */
+const PRODUCTION_FALLBACK_API_URL = 'https://ironpulse-backend-uwsj.onrender.com/api/v1';
+
 function normalizeApiBase(rawUrl) {
-  const clean = rawUrl.trim().replace(/\/+$/, '');
-  return clean.endsWith('/api/v1') ? clean : `${clean}/api/v1`;
+  let clean = rawUrl.trim().replace(/\/+$/, '');
+  // Strip any accidental duplicate /api/v1 suffixes before normalizing
+  clean = clean.replace(/(\/api\/v1)+$/i, '');
+  return `${clean}/api/v1`;
 }
 
 function resolveApiBaseUrl() {
+  const viteApiUrl = import.meta.env.VITE_API_URL?.trim();
+  if (viteApiUrl) {
+    return normalizeApiBase(viteApiUrl);
+  }
+
   const configuredBase = import.meta.env.VITE_API_BASE_URL?.trim();
   if (configuredBase) {
     return normalizeApiBase(configuredBase);
-  }
-
-  // Backward-compatible support if VITE_API_URL was configured
-  const legacyUrl = import.meta.env.VITE_API_URL?.trim();
-  if (legacyUrl) {
-    return normalizeApiBase(legacyUrl);
   }
 
   if (import.meta.env.DEV) {
     return 'http://localhost:5000/api/v1';
   }
 
-  // Never silently call localhost in production builds
-  return '';
+  // Production fallback to deployed Render backend (never localhost)
+  return PRODUCTION_FALLBACK_API_URL;
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
